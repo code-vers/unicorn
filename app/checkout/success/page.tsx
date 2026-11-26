@@ -1,33 +1,137 @@
 'use client';
+
 import { SectionSkeleton } from '@/components/ui/Skeleton';
-import { CheckCircle2 } from 'lucide-react';
+import { Spinner } from '@/components/ui/Spinner';
+import { PaymentService, type PaymentStatusResponse } from '@/lib/api/payment.service';
+import { AlertTriangle, CheckCircle2, Clock, XCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { Suspense } from 'react';
+import { Suspense, useEffect, useState } from 'react';
+
+const POLL_INTERVAL_MS = 3000;
+const MAX_POLL_ATTEMPTS = 20;
 
 function CheckoutSuccessContent() {
   const searchParams = useSearchParams();
-  const bookingRef = searchParams.get('booking');
-  const hasPaystackReference = Boolean(searchParams.get('reference'));
+  const bookingRefParam = searchParams.get('booking');
+  const orderTrackingId = searchParams.get('OrderTrackingId');
+
+  const [statusData, setStatusData] = useState<PaymentStatusResponse | null>(null);
+  const [isPolling, setIsPolling] = useState(Boolean(orderTrackingId));
+
+  useEffect(() => {
+    if (!orderTrackingId) return;
+
+    let cancelled = false;
+    let attempts = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const poll = async () => {
+      attempts += 1;
+      try {
+        const result = await PaymentService.getPaymentStatus(orderTrackingId);
+        if (cancelled) return;
+        setStatusData(result);
+        if (result.paymentStatus === 'PENDING' && attempts < MAX_POLL_ATTEMPTS) {
+          timer = setTimeout(poll, POLL_INTERVAL_MS);
+        } else {
+          setIsPolling(false);
+        }
+      } catch {
+        if (cancelled) return;
+        if (attempts < MAX_POLL_ATTEMPTS) {
+          timer = setTimeout(poll, POLL_INTERVAL_MS);
+        } else {
+          setIsPolling(false);
+        }
+      }
+    };
+
+    void poll();
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [orderTrackingId]);
+
+  const paymentStatus = statusData?.paymentStatus;
+  const bookingRef = statusData?.bookingReference ?? bookingRefParam;
+
+  const isConfirmed = paymentStatus === 'SUCCESS';
+  const isFailed = paymentStatus === 'FAILED';
+  const isReview = paymentStatus === 'REVIEW_REQUIRED';
+
+  const bannerBg = isFailed
+    ? 'bg-red-50 border-red-100'
+    : isReview
+      ? 'bg-amber-50 border-amber-100'
+      : 'bg-[#EBF7ED] border-[rgba(63,163,77,0.1)]';
+
+  const iconBg = isFailed
+    ? 'bg-red-600 shadow-red-600/30'
+    : isReview
+      ? 'bg-amber-500 shadow-amber-500/30'
+      : 'bg-[#3FA34D] shadow-[#3FA34D]/30';
+
+  const heading = isConfirmed
+    ? 'Payment confirmed!'
+    : isFailed
+      ? 'Payment was not completed'
+      : isReview
+        ? 'Payment received for review'
+        : orderTrackingId
+          ? 'Confirming your payment…'
+          : 'Reservation received!';
+
+  const subtitle = isConfirmed
+    ? 'Your payment has been verified and your booking is now confirmed.'
+    : isFailed
+      ? 'The payment did not go through. You can start a new checkout from your dashboard.'
+      : isReview
+        ? 'Your payment was received after the reservation hold expired. Our team is reviewing it and will confirm or refund shortly.'
+        : 'Thank you for choosing Unicorn Rent a Car. Payment confirmation can take a few moments while Pesapal completes verification.';
+
+  const badgeStyle = isConfirmed
+    ? 'bg-[#EBF7ED] text-[#2F853B]'
+    : isFailed
+      ? 'bg-red-100 text-red-700'
+      : 'bg-[#FEF3C7] text-[#D97706]';
+
+  const badgeLabel = isConfirmed
+    ? 'Confirmed'
+    : isFailed
+      ? 'Payment Failed'
+      : isReview
+        ? 'Under Review'
+        : 'Pending Confirmation';
 
   return (
     <div className='w-full max-w-[700px] bg-white rounded-[20px] shadow-sm border border-[#E5E7EB] overflow-hidden'>
-      {/* Header / Success Banner */}
-      <div className='bg-[#EBF7ED] px-10 py-12 flex flex-col items-center text-center border-b border-[rgba(63,163,77,0.1)]'>
-        <div className='w-20 h-20 bg-[#3FA34D] rounded-full flex items-center justify-center mb-6 shadow-lg shadow-[#3FA34D]/30'>
-          <CheckCircle2 size={40} className='text-white' />
+      <div className={`px-10 py-12 flex flex-col items-center text-center border-b ${bannerBg}`}>
+        <div className={`w-20 h-20 rounded-full flex items-center justify-center mb-6 shadow-lg ${iconBg}`}>
+          {isFailed ? (
+            <XCircle size={40} className='text-white' />
+          ) : isReview ? (
+            <AlertTriangle size={40} className='text-white' />
+          ) : !isConfirmed && isPolling ? (
+            <Clock size={40} className='text-white' />
+          ) : (
+            <CheckCircle2 size={40} className='text-white' />
+          )}
         </div>
-        <h1 className='text-[32px] font-bold text-[#0A1413] font-montserrat mb-3'>
-          {hasPaystackReference ? 'Payment submitted successfully!' : 'Reservation received!'}
-        </h1>
+        <h1 className='text-[32px] font-bold text-[#0A1413] font-montserrat mb-3'>{heading}</h1>
         <p className='text-[16px] text-[#4B5563] font-lato max-w-[480px] leading-relaxed'>
-          Thank you for choosing Unicorn Rent a Car. Your reservation request has been successfully
-          submitted. Payment confirmation can take a few moments while our secure provider completes
-          processing.
+          {subtitle}
         </p>
+        {isPolling && !isConfirmed && !isFailed && !isReview && (
+          <div className='mt-4 flex items-center gap-2 text-sm text-[#4B5563]'>
+            <Spinner size='sm' />
+            <span>Checking payment status with Pesapal…</span>
+          </div>
+        )}
       </div>
 
-      {/* Booking Details Summary */}
       <div className='p-10 space-y-8'>
         <div className='flex flex-col md:flex-row justify-between items-start md:items-center p-6 bg-[#ffffff] rounded-[12px] border border-[#F3F4F6]'>
           <div>
@@ -38,8 +142,8 @@ function CheckoutSuccessContent() {
               {bookingRef ? `#${bookingRef}` : 'Available in My Bookings'}
             </p>
           </div>
-          <div className='mt-4 md:mt-0 px-4 py-2 bg-[#FEF3C7] text-[#D97706] rounded-[50px] text-[13px] font-bold tracking-wide uppercase'>
-            Pending Confirmation
+          <div className={`mt-4 md:mt-0 px-4 py-2 rounded-[50px] text-[13px] font-bold tracking-wide uppercase ${badgeStyle}`}>
+            {badgeLabel}
           </div>
         </div>
 
@@ -61,8 +165,8 @@ function CheckoutSuccessContent() {
                 2
               </div>
               <p className='text-[15px] text-[#4B5563] font-lato pt-1 leading-relaxed'>
-                You will receive an email and dashboard notification when the payment webhook has
-                confirmed your reservation.
+                You will receive an email and dashboard notification once Pesapal confirms your
+                payment.
               </p>
             </li>
             <li className='flex gap-4'>
@@ -76,7 +180,6 @@ function CheckoutSuccessContent() {
           </ul>
         </div>
 
-        {/* Action Buttons */}
         <div className='flex flex-col sm:flex-row gap-4 pt-4 border-t border-gray-100'>
           <Link
             href='/dashboard/my-bookings'

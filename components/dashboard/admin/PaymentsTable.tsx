@@ -18,6 +18,7 @@ export default function PaymentsTable() {
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [refreshingId, setRefreshingId] = useState<string | null>(null);
 
   useEffect(() => {
     PaymentService.getMyPayments()
@@ -38,6 +39,19 @@ export default function PaymentsTable() {
       toast.error(error instanceof Error ? error.message : 'Unable to review payment');
     } finally {
       setReviewingId(null);
+    }
+  };
+
+  const refreshPayment = async (paymentId: string) => {
+    setRefreshingId(paymentId);
+    try {
+      const updated = await PaymentService.refreshPayment(paymentId);
+      setPayments((current) => current.map((payment) => (payment.id === paymentId ? updated : payment)));
+      toast.success('Payment status synced with Pesapal.');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'Unable to refresh payment status');
+    } finally {
+      setRefreshingId(null);
     }
   };
 
@@ -90,7 +104,7 @@ export default function PaymentsTable() {
                 <td className='px-4 py-3'>{payment.booking.vehicle.name}</td>
                 <td className='px-4 py-3'>{payment.transactionId ?? 'Pending'}</td>
                 <td className='px-4 py-3'>{payment.provider}</td>
-                <td className='px-4 py-3'>{payment.paymentMethod}</td>
+                <td className='px-4 py-3'>{payment.providerPaymentMethod ?? payment.paymentMethod}</td>
                 <td className='px-4 py-3'>{formatCurrency(payment.amount)}</td>
                 <td className='px-4 py-3'>{payment.paymentStatus}</td>
                 <td className='px-4 py-3'>{refundStatus(payment.paymentStatus)}</td>
@@ -115,6 +129,17 @@ export default function PaymentsTable() {
                         Refund
                       </button>
                     </div>
+                  ) : payment.provider === 'PESAPAL' &&
+                    (payment.paymentStatus === 'PENDING' ||
+                      payment.paymentStatus === 'REFUND_PENDING') ? (
+                    <button
+                      type='button'
+                      onClick={() => refreshPayment(payment.id)}
+                      disabled={refreshingId === payment.id}
+                      className='rounded border border-gray-300 px-2 py-1 text-gray-700 hover:bg-gray-50 disabled:opacity-50'
+                    >
+                      {refreshingId === payment.id ? 'Syncing…' : 'Refresh'}
+                    </button>
                   ) : (
                     '—'
                   )}
